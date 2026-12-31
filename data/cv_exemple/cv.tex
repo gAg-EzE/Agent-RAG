@@ -1,0 +1,33 @@
+% CV d'exemple d'une personne fictive
+% Compiler avec : xelatex cv.tex (deux fois)
+% Basé sur le template Awesome Source CV
+
+\documentclass[alternative]{awesome-source-cv}
+\hypersetup{hidelinks}
+
+\name{Prénom}{NOM}
+\photo{3.3 cm}{photo}
+\tagline{Étudiant en Master 2 Calcul Haute Performance et Simulation}
+\socialinfo{
+	\email{prenom.nom@example.com}\\
+	\smartphone{+33 6 00 00 00 00}\\
+	\address{Ville, France}\\
+	\socialtext{\linkedinSymbol}{\link{https://www.linkedin.com/in/prenom-nom}{Prénom Nom}}\\
+	\socialtext{\githubSymbol}{\link{https://github.com/pseudo}{github.com/pseudo}}
+}
+%------------------------------------------
+\begin{document}
+
+\makecvheader
+
+%--------------------SECTIONS-----------------------------------
+\input{section_headline}
+\input{section_competences}				% Section compétences
+\input{section_scolarite}					% Section scolarité et certificats
+\input{section_experience_short}			% Section expérience
+\clearpage
+\input{section_projets}					% Section projets
+\input{section_langues}					% Section langues
+\input{section_interets}					% Section atouts et centres d'intérêt
+
+\end{document}

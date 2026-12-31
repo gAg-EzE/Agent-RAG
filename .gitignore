@@ -1,0 +1,21 @@
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+
+# Index ChromaDB généré (contient le texte du CV)
+db/
+
+# Données personnelles : le vrai CV et les offres restent en local.
+# Un CV fictif est publié dans data/cv_exemple/.
+data/cv/
+data/offres/*
+!data/offres/.gitkeep
+data/projets.md
+
+# Artefacts LaTeX
+*.aux
+*.log
+*.out
+*.pdf
+*.synctex.gz

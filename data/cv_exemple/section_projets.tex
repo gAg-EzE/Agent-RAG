@@ -1,0 +1,46 @@
+%Section: Projets (fictifs, chiffres d'illustration)
+\sectionTitle{Projets}{\faCode}
+
+% \projet{date}{titre}{contexte}{description}{mots-clés}
+\newcommand\projet[5]{
+  \textsc{#1}    & \textsc{#2}   \\*
+  \textsc{#3}    & \begin{minipage}[t]{\rightcolumnlength}
+                #4
+                   \end{minipage}          \\*
+                 & \footnotesize{\foreach \n in {#5}{\cvtag{\n}}}  \\
+  }
+
+\begin{experiences}
+  \projet
+    {Mars 2026}   {Équation de la chaleur 2D en MPI}
+    {Master 1} {
+                      \begin{itemize}
+                        \item Différences finies en C, découpage en blocs et échange de bords entre voisins
+                        \item Accélération mesurée de $6\times$ sur 8 processus pour une grille $1000\times1000$
+                      \end{itemize}
+                    }
+                    {C, MPI, scalabilité}
+  \emptySeparator
+
+  \projet
+    {Nov. 2025}   {Mini-cluster Slurm}
+    {Personnel} {
+                      \begin{itemize}
+                        \item Trois machines virtuelles Debian avec Slurm et un partage NFS
+                        \item Soumission de jobs OpenMP et MPI avec sbatch
+                      \end{itemize}
+                    }
+                    {Slurm, NFS, Bash}
+  \emptySeparator
+
+  \projet
+    {Avril 2025}   {Simulation de N corps en OpenMP}
+    {Licence 3} {
+                      \begin{itemize}
+                        \item 5\,000 particules, schéma de Verlet, sortie HDF5 visualisée sous ParaView
+                      \end{itemize}
+                    }
+                    {C, OpenMP, HDF5, ParaView}
+  \emptySeparator
+
+\end{experiences}
