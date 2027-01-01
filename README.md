@@ -28,12 +28,15 @@ agent-rag/
 │   ├── cv/                   # Ton propre CV (ignoré par git)
 │   └── offres/               # Offres enregistrées (ignorées par git)
 ├── db/                       # Index ChromaDB local (généré, ignoré par git)
+├── filtres.toml              # Filtres de la recherche d'offres
 ├── fact_check.py             # Vérification des sorties de tailor_offer contre le profil
 ├── ingest.py                 # Pipeline d'ingestion & embeddings Ollama
 ├── latex_chunker.py          # Découpage LaTeX (\section, \subsection, \sectionTitle)
 ├── latex_loader.py           # Chargement et expansion des fichiers .tex
-├── mcp_server.py             # Serveur FastMCP (reindex_profile, search_profile, tailor_offer)
-└── query_and_tailor.py       # Adaptation d'une offre en ligne de commande
+├── mcp_server.py             # Serveur FastMCP (search_offers, save_offer, reindex_profile, search_profile, tailor_offer)
+├── query_and_tailor.py       # Adaptation d'une offre en ligne de commande
+├── recherche_offres.py       # Recherche d'offres avec filtres (API freehire)
+└── tests/                    # Tests de la recherche d'offres
 ```
 
 ---
@@ -57,6 +60,37 @@ agent-rag/
    ```
    `data/cv/`, `data/offres/` et `db/` sont dans le `.gitignore` : les données personnelles ne partent pas sur GitHub.
    `data/cv_exemple/` n'est jamais indexé, pour que l'exemple ne se mélange pas au vrai profil.
+
+---
+
+## Recherche d'offres
+
+```bash
+python recherche_offres.py          # cherche et ajoute les nouvelles offres à offres_gardes.txt
+python query_and_tailor.py 12       # adapte le CV à l'offre N°12
+```
+
+Chaque recherche est comparée à `offres_gardes.txt`. Les offres qui n'y sont pas encore sont affichées, puis ajoutées à la fin avec un numéro. Le fichier reste en local (`.gitignore`). On peut y écrire des notes, à condition de garder la ligne `N°` et le lien de chaque offre. Une offre effacée du fichier sera proposée de nouveau.
+
+Les filtres se règlent dans `filtres.toml` :
+
+| Filtre | Rôle |
+|---|---|
+| `mots_cles` | une recherche par ligne, réunies sans doublon |
+| `contrat`, `pays`, `villes`, `publiee_depuis_jours` | filtres envoyés à freehire |
+| `exclure_titre`, `exclure_entreprises` | offres à retirer |
+| `lieux`, `un_de_ces_termes` | garder seulement les offres qui les citent |
+| `acces_restreint` | signaler ou écarter les offres avec enquête, habilitation ou condition de nationalité |
+| `priorites` | ce qui fait monter une offre dans la liste |
+| `points_minimum` | en dessous, l'offre n'est pas ajoutée |
+| `tri`, `nombre` | ordre et nombre d'offres affichées |
+
+- **Source** : l'[API publique de freehire](https://freehire.me/docs/api), sans clé, pour un usage personnel. LinkedIn n'est pas interrogé, car ses conditions interdisent la collecte automatique.
+- **Classement** : une priorité de `filtres.toml` vaut 5 points dans le titre et 3 dans le texte. Chaque autre terme technique commun à l'offre et au CV indexé vaut 1 point. La ligne « En commun » montre les termes trouvés. Ollama n'est pas nécessaire. C'est un ordre de lecture, pas une chance d'être retenu.
+- **Pourquoi pas les embeddings** : sur 66 offres réelles, les 20 premières notes de similarité tenaient entre 0,75 et 0,78. Elles plaçaient des stages de CFD devant les stages HPC.
+- **Accès restreint** : repéré par des formules dans le texte. Une offre sans avertissement peut quand même avoir une condition.
+
+Tests, sans réseau ni Ollama : `python -m unittest discover tests`
 
 ---
 
@@ -92,7 +126,7 @@ claude mcp add --scope user job-rag-hpc -- \
 Vérifier la connexion dans une session `claude` :
 
 - `/mcp` : vérifier que `job-rag-hpc` est connecté.
-- Outils exposés : `reindex_profile`, `search_profile`, `tailor_offer`.
+- Outils exposés : `reindex_profile`, `search_offers`, `save_offer`, `search_profile`, `tailor_offer`.
 
 ### VS Code (`.vscode/mcp.json`)
 
@@ -116,7 +150,7 @@ Le fichier du dépôt utilise `${workspaceFolder}` : ouvrir le dossier `agent-ra
 ## Usage & limites connues
 
 - **Recherche ciblée** : appeler `search_profile` pour extraire les passages liés à MPI, Slurm ou au profilage énergétique avec leurs fichiers sources.
-- **Adaptation d'offre** : appeler `tailor_offer` pour produire des puces LaTeX et une accroche alignées sur l'offre. En ligne de commande : `python query_and_tailor.py data/offres/mon_offre.txt`.
+- **Adaptation d'offre** : appeler `tailor_offer` pour produire des puces LaTeX et une accroche alignées sur l'offre. En ligne de commande : `python query_and_tailor.py 12` (numéro dans `offres_gardes.txt`) ou `python query_and_tailor.py data/offres/mon_offre.txt`.
 - **Contexte** : `tailor_offer` appelle Ollama avec `num_ctx` à 8192. Le CV entier est envoyé s'il tient dans cette limite, sinon les 5 extraits les plus proches de l'offre. Avec le contexte par défaut d'Ollama (4096), le début du prompt, donc le CV, était tronqué sans avertissement et le modèle inventait des faits.
 - **Offres longues** : `nomic-embed-text` refuse les textes de plus de 2048 jetons. L'offre est donc découpée et ses embeddings sont moyennés. Si le prompt complet dépasse la place disponible, le script s'arrête avec un message au lieu de tronquer le CV.
 - **Comparaison offre et profil** : le programme liste lui-même les termes connus de l'offre qui figurent ou non dans le CV. Il donne cette liste au modèle, qui ne doit pas présenter un terme absent comme un acquis.

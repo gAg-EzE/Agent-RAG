@@ -1,0 +1,45 @@
+# Filtres de la recherche d'offres (python recherche_offres.py).
+# Une liste vide désactive le filtre.
+
+[recherche]
+# Chaque ligne est une recherche séparée ; les résultats sont réunis sans doublon.
+# OR en majuscules : l'un ou l'autre (5 termes au plus). title: cherche dans le titre seul.
+mots_cles = [
+  'HPC OR "calcul haute performance" OR MPI OR Slurm',
+  'title:GPU OR title:CUDA OR title:solveur',
+  'title:simulation OR title:CFD',
+]
+contrat = ["internship"]      # internship, full_time, part_time, contract...
+pays = ["FR"]                 # codes à deux lettres
+villes = []                   # attention : pays et villes s'additionnent (l'un OU l'autre)
+publiee_depuis_jours = 100
+max_par_recherche = 200       # offres lues pour chaque ligne de mots_cles
+
+[filtres]
+# Appliqués sur ta machine, sans tenir compte des majuscules ni des accents.
+exclure_titre = ["alternance", "alternant", "apprenti"]
+exclure_entreprises = []
+lieux = []                    # ex. ["Montpellier", "Toulouse", "Isère"] : garde ces lieux seulement
+un_de_ces_termes = []         # ex. ["MPI", "CUDA"] : garde les offres qui en citent au moins un
+
+# Offres qui annoncent une enquête, une habilitation ou une condition de nationalité :
+# "signaler" les garde avec un avertissement, "ecarter" les retire, "ignorer" ne fait rien.
+acces_restreint = "signaler"
+
+[classement]
+# Ce que tu cherches en premier : 5 points dans le titre, 3 dans le texte.
+# La barre | sépare des synonymes, comptés une seule fois.
+# Chaque autre terme technique commun à l'offre et à ton CV ajoute 1 point.
+priorites = [
+  "HPC | calcul haute performance | calcul intensif | supercalculateur",
+  "MPI | calcul parallèle | calcul distribué",
+  "Slurm | ordonnanceur | ordonnancement de jobs",
+  "GPU | CUDA",
+  "consommation énergétique | consommation d'énergie | mesure énergétique",
+  "précision mixte | stabilité numérique | quantification",
+]
+points_minimum = 5            # en dessous, l'offre n'est pas ajoutée à offres_gardes.txt
+
+[affichage]
+tri = "profil"                # "profil" (points ci-dessus) ou "date"
+nombre = 20                   # offres affichées ; toutes les nouvelles vont dans offres_gardes.txt
