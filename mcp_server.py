@@ -15,6 +15,7 @@ from ingest import (
     EMBED_MODEL,
     run_ingestion,
 )
+from projets import classer, presenter
 from recherche_offres import chercher, enregistrer_numero, lire_filtres
 
 LLM_MODEL = "qwen2.5:7b-instruct"
@@ -152,79 +153,72 @@ def search_profile(
     return hits
 
 
-def _build_prompt(
-    extracts: list[tuple[str, str, str]], offer_text: str, present: list[str], absent: list[str]
-) -> str:
-    context = "\n\n---\n\n".join(f"[{src} | {section}]\n{doc}" for src, section, doc in extracts)
-    return f"""Tu es un assistant carrière spécialisé en HPC et calcul scientifique.
-Tu rédiges à partir du CONTEXTE, qui contient les seuls faits vrais sur le candidat.
+def _build_prompt(facts: str, offer_text: str, absent: list[str]) -> str:
+    return f"""Tu écris l'accroche d'une lettre de motivation pour un stage.
 
-CONTEXTE (parcours réel du candidat) :
-{context}
+FAITS (seules choses vraies sur le candidat, étudiant en Master 2) :
+{facts}
 
 OFFRE (ce que l'employeur cherche, PAS ce que le candidat sait faire) :
 {offer_text}
 
-Termes de l'offre présents dans le profil : {", ".join(present) or "aucun"}
-Termes de l'offre ABSENTS du profil : {", ".join(absent) or "aucun"}
+Le candidat n'a PAS d'expérience dans : {", ".join(absent) or "rien de particulier"}
 
-Règles :
-- N'écris jamais que le candidat a de l'expérience dans un terme ABSENT.
-- Chaque puce décrit un seul projet ou stage du CONTEXTE, avec ses outils et ses chiffres à lui.
-- N'ajoute aucun outil, chiffre, rôle ou résultat qui n'est pas dans le CONTEXTE.
-- Dans l'accroche, le sujet du stage peut être nommé comme ce que le candidat veut apprendre.
+Écris un seul paragraphe de 3 phrases, en français, à la première personne :
+1. ce que le candidat veut faire pendant ce stage, avec le sujet précis de l'offre ;
+2. un seul projet des FAITS, avec son nom, ses outils et un chiffre, sans changer les verbes ;
+3. ce que le candidat veut apprendre et qu'il n'a pas encore fait.
 
-Réponds en français, avec exactement ces deux parties :
-### Puces pour le CV
-3 ou 4 puces LaTeX (\\item), sans commentaire.
-### Accroche
-Un paragraphe de 4 phrases au plus, sans formule d'appel ni de politesse.
+N'ajoute aucun fait, outil ou chiffre. N'écris pas « passionné », « contribuer efficacement »
+ni « solide expérience ». Ne mets ni titre, ni formule de politesse, ni commentaire.
 """
 
 
 @mcp.tool
-def tailor_offer(offer_text: str, top_k: int = 4) -> str:
-    """Adapte les points clés du CV et l'accroche à une offre en s'appuyant uniquement sur le profil indexé."""
+def tailor_offer(offer_text: str) -> str:
+    """Compare une offre au CV indexé : projets à mettre en avant, manques à préparer, accroche.
+
+    Les projets sont choisis par le programme et recopiés du CV. Seule l'accroche est
+    écrite par le modèle local : elle est à relire.
+    """
     if not offer_text.strip():
         raise ValueError("Le texte est vide : vérifier le fichier de l'offre.")
     # Retire les espaces de mise en page (pdftotext -layout), inutiles pour le modèle.
     lines = (" ".join(line.split()) for line in offer_text.splitlines())
     offer_text = "\n".join(line for line in lines if line)
 
-    # La comparaison offre / profil est faite par le programme : un modèle 7B
-    # recopie les termes de l'offre en affirmant qu'ils figurent dans le CV.
     chunks, docs = _profile()
-    present, absent = compare_offer(offer_text, docs)
+    _, absent = compare_offer(offer_text, docs)
+    projects = classer(docs, offer_text)
+    parts = [
+        "### À mettre en avant dans le CV, dans cet ordre\n\n" + presenter(projects),
+        "### Demandé par l'offre et absent du CV\n\n" + (", ".join(absent) or "Aucun terme connu."),
+    ]
 
-    # Un CV de deux pages tient en entier dans le contexte : autant tout donner.
-    # Sinon, seuls les extraits les plus proches de l'offre sont envoyés.
-    full = [(c.source_file, c.section, d) for c, d in zip(chunks, docs)]
-    prompt = _build_prompt(full, offer_text, present, absent)
-    if len(prompt) > MAX_PROMPT_CHARS:
-        hits = search_profile(query=offer_text, top_k=min(top_k, 5))
-        best = [(h["source_file"], h["section"], h["document"]) for h in hits]
-        prompt = _build_prompt(best, offer_text, present, absent)
-
+    best = [p for p in projects if p.points][:3]
+    if not best:
+        return "\n\n".join(parts)
+    facts = "\n\n".join(f"{p.titre} ({p.date})\n" + "\n".join(f"- {x}" for x in p.lignes) for p in best)
+    prompt = _build_prompt(facts, offer_text, absent)
     if len(prompt) > MAX_PROMPT_CHARS:
         raise ValueError(
             f"Offre trop longue ({len(offer_text)} caractères) : le début du prompt serait "
             f"tronqué. Retirer environ {len(prompt) - MAX_PROMPT_CHARS} caractères "
             "(présentation de l'entreprise, mentions légales)."
         )
-
-    response = ollama.chat(
-        model=LLM_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0, "num_ctx": NUM_CTX},
-    )
-    answer = response["message"]["content"]
-    report = format_report(check_response(answer, chunks, docs))
-    summary = (
-        "### Offre et profil\n\n"
-        f"- Présents dans le profil : {', '.join(present) or 'aucun terme connu'}\n"
-        f"- Absents du profil : {', '.join(absent) or 'aucun terme connu'}"
-    )
-    return f"{summary}\n\n{answer}\n\n---\n\n{report}"
+    try:
+        response = ollama.chat(
+            model=LLM_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            options={"temperature": 0, "num_ctx": NUM_CTX},
+        )
+    except Exception as e:  # Ollama arrêté ou modèle absent : le reste de la réponse est utile
+        parts.append(f"### Accroche\n\nNon écrite, Ollama ne répond pas : {e}")
+        return "\n\n".join(parts)
+    answer = response["message"]["content"].strip()
+    report = format_report(check_response(answer, chunks, docs, offer_text))
+    parts.append(f"### Accroche (écrite par le modèle, à relire)\n\n{answer}")
+    return "\n\n".join(parts) + f"\n\n---\n\n{report}"
 
 
 @mcp.tool
