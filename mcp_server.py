@@ -1,4 +1,6 @@
+import math
 from pathlib import Path
+
 import chromadb
 import ollama
 from fastmcp import FastMCP
@@ -16,6 +18,13 @@ from ingest import (
 
 LLM_MODEL = "qwen2.5:7b-instruct"
 OFFERS_DIR = DATA_DIR / "offres"
+
+# nomic-embed-text refuse les textes trop longs (2048 jetons) : une offre est
+# découpée en morceaux avant le calcul de son embedding.
+MAX_EMBED_CHARS = 1500
+NUM_CTX = 8192
+# Environ 3 caractères par jeton en français, en gardant 2000 jetons pour la réponse.
+MAX_PROMPT_CHARS = 18000
 
 mcp = FastMCP("Job RAG HPC Server")
 
@@ -36,6 +45,46 @@ def _profile_chunks() -> list[Chunk]:
         )
         for doc, meta in zip(data["documents"], data["metadatas"])
     ]
+
+
+def _split_text(text: str, max_chars: int = MAX_EMBED_CHARS) -> list[str]:
+    """Découpe un texte entre les mots, en morceaux d'au plus max_chars caractères."""
+    pieces: list[str] = []
+    current = ""
+    for word in text.split():
+        while len(word) > max_chars:
+            if current:
+                pieces.append(current)
+                current = ""
+            pieces.append(word[:max_chars])
+            word = word[max_chars:]
+        candidate = f"{current} {word}".strip()
+        if len(candidate) > max_chars:
+            pieces.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        pieces.append(current)
+    return pieces
+
+
+def _embed_query(text: str) -> list[float]:
+    """Embedding d'une requête de longueur quelconque (moyenne de ses morceaux)."""
+    pieces = _split_text(text)
+    if not pieces:
+        raise ValueError("Le texte est vide : vérifier le fichier de l'offre.")
+    vectors = [
+        list(ollama.embeddings(model=EMBED_MODEL, prompt=p)["embedding"]) for p in pieces
+    ]
+    if len(vectors) == 1:
+        return vectors[0]
+    mean = [sum(values) / len(vectors) for values in zip(*vectors)]
+    # La moyenne raccourcit le vecteur : on lui rend la norme habituelle pour que
+    # les distances restent comparables à celles des extraits indexés.
+    target = sum(math.hypot(*v) for v in vectors) / len(vectors)
+    norm = math.hypot(*mean)
+    return [x * target / norm for x in mean] if norm else mean
 
 
 @mcp.tool
@@ -64,7 +113,7 @@ def search_profile(
 ) -> list[dict]:
     """Recherche sémantique dans le profil indexé, avec traçabilité source_file et section."""
     collection = _get_collection()
-    q_emb = ollama.embeddings(model=EMBED_MODEL, prompt=query)["embedding"]
+    q_emb = _embed_query(query)
 
     where_clauses = []
     if section:
@@ -104,6 +153,10 @@ def search_profile(
 @mcp.tool
 def tailor_offer(offer_text: str, top_k: int = 4) -> str:
     """Adapte les points clés du CV et l'accroche à une offre en s'appuyant uniquement sur le RAG."""
+    # Retire les espaces de mise en page (pdftotext -layout), inutiles pour le modèle.
+    lines = (" ".join(line.split()) for line in offer_text.splitlines())
+    offer_text = "\n".join(line for line in lines if line)
+
     # Au-delà de 5 extraits, le prompt risque de dépasser num_ctx et le début (le CV) serait tronqué.
     hits = search_profile(query=offer_text, top_k=min(top_k, 5))
     context = "\n\n---\n\n".join(
@@ -126,10 +179,17 @@ Fournis :
 3. Un paragraphe d'accroche court pour la lettre de motivation.
 """
 
+    if len(prompt) > MAX_PROMPT_CHARS:
+        raise ValueError(
+            f"Offre trop longue ({len(offer_text)} caractères) : le début du prompt serait "
+            f"tronqué. Retirer environ {len(prompt) - MAX_PROMPT_CHARS} caractères "
+            "(présentation de l'entreprise, mentions légales)."
+        )
+
     response = ollama.chat(
         model=LLM_MODEL,
         messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0.2, "num_ctx": 8192},
+        options={"temperature": 0.2, "num_ctx": NUM_CTX},
     )
     answer = response["message"]["content"]
     report = format_report(check_response(answer, _profile_chunks()))

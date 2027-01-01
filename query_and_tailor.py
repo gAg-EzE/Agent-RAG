@@ -18,7 +18,10 @@ def main() -> None:
     args = parser.parse_args()
     if not args.offre.is_file():
         parser.error(f"fichier introuvable : {args.offre}")
-    print(tailor_offer(args.offre.read_text(encoding="utf-8")))
+    try:
+        print(tailor_offer(args.offre.read_text(encoding="utf-8")))
+    except ValueError as err:
+        parser.exit(1, f"Erreur : {err}\n")
 
 
 if __name__ == "__main__":
