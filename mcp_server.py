@@ -166,7 +166,7 @@ Le candidat n'a PAS d'expérience dans : {", ".join(absent) or "rien de particul
 
 Écris un seul paragraphe de 3 phrases, en français, à la première personne :
 1. ce que le candidat veut faire pendant ce stage, avec le sujet précis de l'offre ;
-2. un seul projet des FAITS, avec son nom, ses outils et un chiffre, sans changer les verbes ;
+2. le projet des FAITS, avec son nom, ses outils et un chiffre, sans changer les verbes ;
 3. ce que le candidat veut apprendre et qu'il n'a pas encore fait.
 
 N'ajoute aucun fait, outil ou chiffre. N'écris pas « passionné », « contribuer efficacement »
@@ -195,10 +195,11 @@ def tailor_offer(offer_text: str) -> str:
         "### Demandé par l'offre et absent du CV\n\n" + (", ".join(absent) or "Aucun terme connu."),
     ]
 
-    best = [p for p in projects if p.points][:3]
-    if not best:
+    best = next((p for p in projects if p.points), None)
+    if best is None:
         return "\n\n".join(parts)
-    facts = "\n\n".join(f"{p.titre} ({p.date})\n" + "\n".join(f"- {x}" for x in p.lignes) for p in best)
+    # Un seul projet : avec plusieurs, le modèle attribue les chiffres de l'un à l'autre.
+    facts = f"{best.titre} ({best.date})\n" + "\n".join(f"- {x}" for x in best.lignes)
     prompt = _build_prompt(facts, offer_text, absent)
     if len(prompt) > MAX_PROMPT_CHARS:
         raise ValueError(
