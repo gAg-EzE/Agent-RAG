@@ -12,6 +12,7 @@ data/cv/
 data/offres/*
 !data/offres/.gitkeep
 data/projets.md
+offres_gardes.txt
 
 # Artefacts LaTeX
 *.aux
