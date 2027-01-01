@@ -34,9 +34,10 @@ agent-rag/
 ├── latex_chunker.py          # Découpage LaTeX (\section, \subsection, \sectionTitle)
 ├── latex_loader.py           # Chargement et expansion des fichiers .tex
 ├── mcp_server.py             # Serveur FastMCP (search_offers, save_offer, reindex_profile, search_profile, tailor_offer)
+├── projets.py                # Choix des projets du CV les plus proches d'une offre
 ├── query_and_tailor.py       # Adaptation d'une offre en ligne de commande
 ├── recherche_offres.py       # Recherche d'offres avec filtres (API freehire)
-└── tests/                    # Tests de la recherche d'offres
+└── tests/                    # Tests, sans réseau ni Ollama
 ```
 
 ---
@@ -150,9 +151,9 @@ Le fichier du dépôt utilise `${workspaceFolder}` : ouvrir le dossier `agent-ra
 ## Usage & limites connues
 
 - **Recherche ciblée** : appeler `search_profile` pour extraire les passages liés à MPI, Slurm ou au profilage énergétique avec leurs fichiers sources.
-- **Adaptation d'offre** : appeler `tailor_offer` pour produire des puces LaTeX et une accroche alignées sur l'offre. En ligne de commande : `python query_and_tailor.py 12` (numéro dans `offres_gardes.txt`) ou `python query_and_tailor.py data/offres/mon_offre.txt`.
-- **Contexte** : `tailor_offer` appelle Ollama avec `num_ctx` à 8192. Le CV entier est envoyé s'il tient dans cette limite, sinon les 5 extraits les plus proches de l'offre. Avec le contexte par défaut d'Ollama (4096), le début du prompt, donc le CV, était tronqué sans avertissement et le modèle inventait des faits.
-- **Offres longues** : `nomic-embed-text` refuse les textes de plus de 2048 jetons. L'offre est donc découpée et ses embeddings sont moyennés. Si le prompt complet dépasse la place disponible, le script s'arrête avec un message au lieu de tronquer le CV.
-- **Comparaison offre et profil** : le programme liste lui-même les termes connus de l'offre qui figurent ou non dans le CV. Il donne cette liste au modèle, qui ne doit pas présenter un terme absent comme un acquis.
-- **Vérification automatique** : chaque réponse de `tailor_offer` se termine par un rapport de `fact_check.py`, qui compare la sortie au profil indexé. Il signale les chiffres et outils absents du profil, les domaines de l'offre présentés comme une expérience, les mélanges de projets (chiffres d'un projet, outils d'un autre), les faux écarts et quelques formulations qui sur-vendent (« efficacité énergétique », « gestion des ressources »). Les listes surveillées sont en tête de `fact_check.py`.
+- **Adaptation d'offre** : `python query_and_tailor.py 12` (numéro dans `offres_gardes.txt`), `python query_and_tailor.py data/offres/mon_offre.txt`, ou l'outil `tailor_offer`. La réponse donne les projets du CV à mettre en avant, ce que l'offre demande et qui manque au CV, puis une accroche.
+- **Projets recopiés, pas réécrits** : `projets.py` lit les commandes `\projet` et `\experience` du CV, compte les termes communs avec l'offre (3 points s'ils sont dans son titre) et recopie le texte d'origine. Un modèle 7B chargé d'écrire ces puces inventait des faits ou restait vague.
+- **Accroche** : seule partie écrite par le modèle, à partir des trois projets retenus. Elle est à relire et à corriger. Si Ollama est arrêté, le reste de la réponse s'affiche quand même.
+- **Contexte** : Ollama est appelé avec `num_ctx` à 8192. Avec la valeur par défaut (4096), le début du prompt était tronqué sans avertissement. Une offre trop longue arrête le programme avec un message.
+- **Vérification automatique** : l'accroche est suivie d'un rapport de `fact_check.py`, qui la compare au profil indexé. Il signale les chiffres et outils absents du profil, les domaines de l'offre présentés comme une expérience, les expressions recopiées de l'offre (« communications collectives »), les actions ajoutées à un projet (« optimisation »), les mélanges de projets (chiffres d'un projet, outils d'un autre), les faux écarts et quelques formulations qui sur-vendent (« efficacité énergétique », « gestion des ressources »). Les listes surveillées sont en tête de `fact_check.py`.
 - **Limite** : ce contrôle porte sur des mots et des chiffres, pas sur le sens. Une affirmation reformulée (« optimisé » au lieu de « mesuré ») peut passer. Un modèle 7B attribue aussi volontiers des compétences au mauvais projet : relire chaque sortie face aux `.tex` sources avant de l'utiliser.

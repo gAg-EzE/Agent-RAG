@@ -5,10 +5,12 @@ Contrôles :
 - outils / notions techniques absents du profil ;
 - mélange de projets : chiffres tirés d'un projet, outils tirés d'un autre ;
 - faux écarts : outil déclaré « absent » alors qu'il figure dans le profil ;
-- domaines et méthodes de l'offre présentés comme une expérience du candidat.
+- domaines et méthodes de l'offre présentés comme une expérience du candidat ;
+- expressions recopiées de l'offre et absentes du profil ;
+- action prêtée à un projet (« optimisation ») que sa description ne mentionne pas.
 
 C'est une heuristique : elle ne détecte pas une affirmation reformulée
-(« optimisé » au lieu de « mesuré ») si aucun mot de la liste n'est en jeu.
+(« optimisé » au lieu de « mesuré ») si aucun mot des listes n'est en jeu.
 """
 
 import re
@@ -31,7 +33,8 @@ KNOWN_TERMS = [
     # Logiciels / langages
     "docker", "singularity", "git", "gitlab", "pytorch", "tensorflow", "hdf5",
     "paraview", "vtk", "scipy", "numpy", "python", "fortran", "julia", "c++",
-    "blas", "lapack", "petsc", "mkl", "quantum espresso",
+    "blas", "lapack", "petsc", "mkl", "quantum espresso", "rust", "cmake", "onnx",
+    "openfoam", "fluent", "ansys", "matlab",
     # Formats
     "fp32", "fp16", "bf16", "int8", "resnet",
 ]
@@ -43,6 +46,9 @@ CONCEPT_TERMS = [
     # Parallélisme et performance
     "équilibrage de charge", "load balancing", "partitionnement", "scalabilité",
     "passage à l'échelle", "précision mixte",
+    "mémoire partagée", "communication collective", "communications collectives",
+    "algorithmique distribuée", "micro-benchmark", "consommation énergétique",
+    "tests unitaires", "intégration continue",
     "raffinement itératif", "tolérance aux pannes", "communication asynchrone",
     # Simulation
     "cfd", "mécanique des fluides", "euler-lagrange", "lagrangien", "eulérien",
@@ -85,9 +91,29 @@ RISKY_PHRASES = [
     "en production",
 ]
 
+# Formules qui pourraient figurer dans n'importe quelle lettre.
+EMPTY_PHRASES = [
+    "passionné", "contribuer efficacement", "fort intérêt", "vif intérêt", "mettre à profit",
+    "parfaite adéquation", "solide expérience", "environnement stimulant", "atout majeur",
+]
+
 # Noms de projets : un outil cité à côté d'un nom de projet doit figurer
 # dans l'extrait qui décrit ce projet.
 PROJECT_ANCHORS = ["poisson", "seirs", "ssgemm", "rössler", "homelab", "resnet", "proxmox"]
+
+# Actions souvent ajoutées par le modèle : débuts de mots, sans terminaison.
+ACTION_STEMS = {"optimis": "optimisation", "accélér": "accélération", "amélior": "amélioration", "rédui": "réduction"}
+# Longueur de la description d'un projet, lue à partir de son nom.
+PROJECT_SPAN = 350
+# Une date annonce le projet suivant.
+DATE_RE = re.compile(r"\b(?:janv|févr|mars|avril|avr|mai|juin|juil|août|sept|oct|nov|déc)[a-zé]*\.? 20\d\d")
+
+# Mots trop courants pour qu'une expression commune avec l'offre soit un signe de copie.
+COMMON_WORDS = set(
+    "dans avec pour sans sous chez cette leur leurs votre notre mais plus afin ainsi entre vers "
+    "stage mois projet projets cadre étudiant master recherche compétences connaissances équipe "
+    "très bonne niveau travail".split()
+)
 
 # Sections du profil qui listent des compétences sans les rattacher à un projet :
 # exclues du contrôle de mélange de projets.
@@ -158,6 +184,18 @@ def _concepts(raw: str) -> set[str]:
                 found.add(term)
         elif _has_term(norm, term):
             found.add(term)
+    if "communications collectives" in found:
+        found = found - {"communications collectives"} | {"communication collective"}
+    return found
+
+
+def _expressions(text: str) -> dict[tuple[str, str], str]:
+    """Paires de mots qui se suivent (petits mots ignorés), réduites au début des mots."""
+    found = {}
+    for part in re.split(r"[.;:!?()\n,«»]", normalize(text).replace("’", "'")):
+        words = [w for w in re.findall(r"[a-zà-ÿ]+", part) if len(w) >= 4 and w not in COMMON_WORDS]
+        for a, b in zip(words, words[1:]):
+            found.setdefault((a[:6], b[:6]), f"{a} {b}")
     return found
 
 
@@ -212,11 +250,12 @@ def _units(response: str) -> list[tuple[str, bool, bool]]:
 
 
 def check_response(
-    response: str, chunks: list[Chunk], profile_docs: list[str] | None = None
+    response: str, chunks: list[Chunk], profile_docs: list[str] | None = None, offer: str = ""
 ) -> list[Issue]:
     corpus = " \n ".join(c.text for c in chunks)
     known_concepts = _concepts("\n".join(profile_docs or [c.text for c in chunks]))
     project_chunks = [c for c in chunks if c.section not in SKILL_SECTIONS]
+    offer_only = set(_expressions(offer)) - set(_expressions("\n".join(profile_docs or [c.text for c in chunks])))
     issues: list[Issue] = []
 
     for unit, in_gaps, is_item in _units(response):
@@ -244,12 +283,21 @@ def check_response(
             # Puces : tout est une affirmation. Paragraphes : phrase par phrase.
             sentences = re.split(r"(?<=[.!?])\s+", cleaned)
             invented: set[str] = set()
+            copied: list[str] = []
             for sentence in sentences:
                 if is_item or _is_claim(sentence):
                     invented |= _concepts(sentence) - known_concepts
+                # Une intention peut reprendre le sujet du stage : « je veux apprendre à... ».
+                if is_item or (_is_claim(sentence) and not INTENT_RE.search(sentence.lower())):
+                    copied += [words for key, words in _expressions(sentence).items() if key in offer_only]
             if invented:
                 issue.problems.append(
                     "présenté comme un acquis, absent du profil : " + ", ".join(sorted(invented))
+                )
+
+            if copied:
+                issue.problems.append(
+                    "repris de l'offre, absent du profil : « " + " », « ".join(dict.fromkeys(copied)) + " »"
                 )
 
             risky = [p for p in RISKY_PHRASES if p in norm and p not in corpus]
@@ -257,6 +305,10 @@ def check_response(
                 issue.problems.append(
                     "formulation absente du profil (à vérifier) : « " + " », « ".join(risky) + " »"
                 )
+
+            empty = [p for p in EMPTY_PHRASES if p in norm]
+            if empty:
+                issue.problems.append("formule creuse : « " + " », « ".join(empty) + " »")
 
             # Mélange de projets : les chiffres significatifs (décimaux ou >= 10)
             # et les noms de projets doivent venir d'un même extrait, et les outils
@@ -279,6 +331,16 @@ def check_response(
                         f"éléments venant d'extraits différents (mélange de projets ?) : {keys}"
                     )
                 else:
+                    for anchor in sorted(anchors):
+                        described = " ".join(
+                            DATE_RE.split(c.text[m.start(): m.start() + PROJECT_SPAN])[0]
+                            for c in holders for m in re.finditer(re.escape(anchor), c.text)
+                        )
+                        added = [name for stem, name in ACTION_STEMS.items() if stem in norm and stem not in described]
+                        if added:
+                            issue.problems.append(
+                                f"la description de « {anchor} » ne parle pas de : {', '.join(added)}"
+                            )
                     known = {t for t in terms if _has_term(corpus, t)} - anchors
                     foreign = sorted(t for t in known if not any(_has_term(c.text, t) for c in holders))
                     if foreign:
