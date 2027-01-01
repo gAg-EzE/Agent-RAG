@@ -84,7 +84,7 @@ Exemple de sortie attendue :
 Enregistrer le serveur avec des chemins absolus depuis la racine du projet :
 
 ```bash
-claude mcp add job-rag-hpc \
+claude mcp add --scope user job-rag-hpc -- \
   /chemin/vers/agent-rag/.venv/bin/python \
   /chemin/vers/agent-rag/mcp_server.py
 ```

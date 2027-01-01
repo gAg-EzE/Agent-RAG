@@ -64,6 +64,15 @@ CLAIM_RE = re.compile(
     r"\bacquis|dans le cv|réalisé|développé|contribu"
 )
 
+# Une intention (« je souhaite approfondir mes connaissances en... ») n'est pas un
+# acquis, sauf si la même phrase affirme aussi une expérience.
+INTENT_RE = re.compile(
+    r"\bsouhait|\bvoudrais|\baimerais|\bapprendre|\bdécouvrir|\bapprofondir|\bm['’]intéress"
+)
+STRONG_CLAIM_RE = re.compile(
+    r"\bj['’]ai\b|expérience|compétence|maîtris|\bacquis|dans le cv|réalisé|développé"
+)
+
 # Formulations qui sur-vendent souvent le profil : acceptées seulement si
 # elles figurent telles quelles dans le profil.
 RISKY_PHRASES = [
@@ -130,6 +139,13 @@ def _terms(text: str) -> set[str]:
     if "openmpi" in found or "open mpi" in found:
         found.discard("mpi")  # « Open MPI » ne doit pas compter deux fois
     return found
+
+
+def _is_claim(sentence: str) -> bool:
+    low = sentence.lower()
+    if INTENT_RE.search(low):
+        return STRONG_CLAIM_RE.search(low) is not None
+    return CLAIM_RE.search(low) is not None
 
 
 def _concepts(raw: str) -> set[str]:
@@ -229,7 +245,7 @@ def check_response(
             sentences = re.split(r"(?<=[.!?])\s+", cleaned)
             invented: set[str] = set()
             for sentence in sentences:
-                if is_item or CLAIM_RE.search(sentence.lower()):
+                if is_item or _is_claim(sentence):
                     invented |= _concepts(sentence) - known_concepts
             if invented:
                 issue.problems.append(
