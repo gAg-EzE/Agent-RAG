@@ -2,6 +2,7 @@ from pathlib import Path
 import chromadb
 import ollama
 
+from fact_check import normalize
 from latex_chunker import chunk_latex_cv
 from latex_loader import IGNORE_STEMS, expand_latex_project
 
@@ -24,6 +25,11 @@ def chunk_text(text: str, chunk_size: int = 800, overlap: int = 150) -> list[str
         chunks.append(text[start:end])
         start += chunk_size - overlap
     return chunks
+
+
+def _has_content(text: str) -> bool:
+    """Écarte les extraits réduits à des commandes LaTeX (\\clearpage, \\end{document})."""
+    return len(normalize(text).split()) >= 5
 
 
 def _rel_source(path: Path, root: Path) -> str:
@@ -57,6 +63,8 @@ def run_ingestion(
             src_rel = _rel_source(src_path, data_dir)
 
             for item in chunk_latex_cv(seg_text):
+                if not _has_content(item["text"]):
+                    continue
                 res = ollama.embeddings(model=embed_model, prompt=item["text"])
                 docs.append(item["text"])
                 metadatas.append(
@@ -87,6 +95,8 @@ def run_ingestion(
             content = file_path.read_text(encoding="utf-8", errors="ignore")
             src_rel = _rel_source(file_path, data_dir)
             for item in chunk_latex_cv(content):
+                if not _has_content(item["text"]):
+                    continue
                 res = ollama.embeddings(model=embed_model, prompt=item["text"])
                 docs.append(item["text"])
                 metadatas.append(

@@ -72,7 +72,7 @@ python ingest.py
 Exemple de sortie attendue :
 
 ```text
-{'collection': 'mon_profil_hpc', 'chunks_indexed': 11, 'tex_files_included': [...]}
+{'collection': 'mon_profil_hpc', 'chunks_indexed': 9, 'tex_files_included': [...]}
 ```
 
 ---
@@ -84,7 +84,7 @@ Exemple de sortie attendue :
 Enregistrer le serveur avec des chemins absolus depuis la racine du projet :
 
 ```bash
-claude mcp add job-rag-hpc \
+claude mcp add --scope user job-rag-hpc -- \
   /chemin/vers/agent-rag/.venv/bin/python \
   /chemin/vers/agent-rag/mcp_server.py
 ```
@@ -117,6 +117,8 @@ Le fichier du dépôt utilise `${workspaceFolder}` : ouvrir le dossier `agent-ra
 
 - **Recherche ciblée** : appeler `search_profile` pour extraire les passages liés à MPI, Slurm ou au profilage énergétique avec leurs fichiers sources.
 - **Adaptation d'offre** : appeler `tailor_offer` pour produire des puces LaTeX et une accroche alignées sur l'offre. En ligne de commande : `python query_and_tailor.py data/offres/mon_offre.txt`.
-- **Contexte** : `tailor_offer` appelle Ollama avec `num_ctx` à 8192 et limite `top_k` à 5 extraits. Avec le contexte par défaut d'Ollama (4096), le début du prompt, donc le CV, était tronqué sans avertissement et le modèle inventait des faits.
-- **Vérification automatique** : chaque réponse de `tailor_offer` se termine par un rapport de `fact_check.py`, qui compare la sortie au profil indexé. Il signale les chiffres et outils absents du profil, les mélanges de projets (chiffres d'un projet, outils d'un autre), les faux écarts et quelques formulations qui sur-vendent (« efficacité énergétique », « gestion des ressources »). Les listes surveillées sont en tête de `fact_check.py`.
+- **Contexte** : `tailor_offer` appelle Ollama avec `num_ctx` à 8192. Le CV entier est envoyé s'il tient dans cette limite, sinon les 5 extraits les plus proches de l'offre. Avec le contexte par défaut d'Ollama (4096), le début du prompt, donc le CV, était tronqué sans avertissement et le modèle inventait des faits.
+- **Offres longues** : `nomic-embed-text` refuse les textes de plus de 2048 jetons. L'offre est donc découpée et ses embeddings sont moyennés. Si le prompt complet dépasse la place disponible, le script s'arrête avec un message au lieu de tronquer le CV.
+- **Comparaison offre et profil** : le programme liste lui-même les termes connus de l'offre qui figurent ou non dans le CV. Il donne cette liste au modèle, qui ne doit pas présenter un terme absent comme un acquis.
+- **Vérification automatique** : chaque réponse de `tailor_offer` se termine par un rapport de `fact_check.py`, qui compare la sortie au profil indexé. Il signale les chiffres et outils absents du profil, les domaines de l'offre présentés comme une expérience, les mélanges de projets (chiffres d'un projet, outils d'un autre), les faux écarts et quelques formulations qui sur-vendent (« efficacité énergétique », « gestion des ressources »). Les listes surveillées sont en tête de `fact_check.py`.
 - **Limite** : ce contrôle porte sur des mots et des chiffres, pas sur le sens. Une affirmation reformulée (« optimisé » au lieu de « mesuré ») peut passer. Un modèle 7B attribue aussi volontiers des compétences au mauvais projet : relire chaque sortie face aux `.tex` sources avant de l'utiliser.

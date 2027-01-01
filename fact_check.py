@@ -4,7 +4,8 @@ Contrôles :
 - chiffres absents du profil ;
 - outils / notions techniques absents du profil ;
 - mélange de projets : chiffres tirés d'un projet, outils tirés d'un autre ;
-- faux écarts : outil déclaré « absent » alors qu'il figure dans le profil.
+- faux écarts : outil déclaré « absent » alors qu'il figure dans le profil ;
+- domaines et méthodes de l'offre présentés comme une expérience du candidat.
 
 C'est une heuristique : elle ne détecte pas une affirmation reformulée
 (« optimisé » au lieu de « mesuré ») si aucun mot de la liste n'est en jeu.
@@ -29,11 +30,48 @@ KNOWN_TERMS = [
     "joular core", "asan", "ubsan",
     # Logiciels / langages
     "docker", "singularity", "git", "gitlab", "pytorch", "tensorflow", "hdf5",
-    "paraview", "vtk", "scipy", "numpy", "fortran", "julia", "c++",
+    "paraview", "vtk", "scipy", "numpy", "python", "fortran", "julia", "c++",
     "blas", "lapack", "petsc", "mkl", "quantum espresso",
     # Formats
     "fp32", "fp16", "bf16", "int8", "resnet",
 ]
+
+# Domaines et méthodes souvent cités dans les offres. Le modèle les recopie
+# volontiers comme des acquis : ils ne sont signalés que dans une phrase qui
+# parle du candidat, car une lettre peut nommer le sujet du stage.
+CONCEPT_TERMS = [
+    # Parallélisme et performance
+    "équilibrage de charge", "load balancing", "partitionnement", "scalabilité",
+    "passage à l'échelle", "précision mixte",
+    "raffinement itératif", "tolérance aux pannes", "communication asynchrone",
+    # Simulation
+    "cfd", "mécanique des fluides", "euler-lagrange", "lagrangien", "eulérien",
+    "diphasique", "spray", "combustion", "turbulence", "turbulent", "les",
+    "navier-stokes", "volumes finis", "éléments finis", "différences finies",
+    "lattice boltzmann", "lbm", "multigrille", "maillage", "maillage non structuré",
+    "réduction de modèle", "quantification d'incertitude", "dynamique moléculaire",
+    # Apprentissage
+    "deep learning", "apprentissage profond", "machine learning",
+    "apprentissage automatique", "gnn", "modèle de diffusion",
+    "apprentissage par renforcement", "transformer",
+]
+# Mots français qui se confondent avec un sigle : comparés en majuscules.
+CASE_SENSITIVE = {"les": "LES"}
+
+# Une phrase qui contient l'un de ces mots parle du parcours du candidat.
+CLAIM_RE = re.compile(
+    r"\bj['’]ai\b|\bmon\b|\bma\b|\bmes\b|expérience|compétence|maîtris|formation|"
+    r"\bacquis|dans le cv|réalisé|développé|contribu"
+)
+
+# Une intention (« je souhaite approfondir mes connaissances en... ») n'est pas un
+# acquis, sauf si la même phrase affirme aussi une expérience.
+INTENT_RE = re.compile(
+    r"\bsouhait|\bvoudrais|\baimerais|\bapprendre|\bdécouvrir|\bapprofondir|\bm['’]intéress"
+)
+STRONG_CLAIM_RE = re.compile(
+    r"\bj['’]ai\b|expérience|compétence|maîtris|\bacquis|dans le cv|réalisé|développé"
+)
 
 # Formulations qui sur-vendent souvent le profil : acceptées seulement si
 # elles figurent telles quelles dans le profil.
@@ -103,18 +141,49 @@ def _terms(text: str) -> set[str]:
     return found
 
 
-def _units(response: str) -> list[tuple[str, bool]]:
+def _is_claim(sentence: str) -> bool:
+    low = sentence.lower()
+    if INTENT_RE.search(low):
+        return STRONG_CLAIM_RE.search(low) is not None
+    return CLAIM_RE.search(low) is not None
+
+
+def _concepts(raw: str) -> set[str]:
+    """Domaines et méthodes de CONCEPT_TERMS cités dans un texte brut."""
+    norm = normalize(raw).replace("’", "'")
+    found = set()
+    for term in CONCEPT_TERMS:
+        if term in CASE_SENSITIVE:
+            if re.search(rf"\b{CASE_SENSITIVE[term]}\b", raw):
+                found.add(term)
+        elif _has_term(norm, term):
+            found.add(term)
+    return found
+
+
+def compare_offer(offer: str, profile_docs: list[str]) -> tuple[list[str], list[str]]:
+    """Termes connus de l'offre, séparés en (présents, absents) du profil."""
+    profile = "\n".join(profile_docs)
+    corpus = normalize(profile)
+    terms = _terms(normalize(offer))
+    present = {t for t in terms if _has_term(corpus, t)}
+    concepts = _concepts(offer)
+    known = _concepts(profile)
+    return sorted(present | (concepts & known)), sorted((terms - present) | (concepts - known))
+
+
+def _units(response: str) -> list[tuple[str, bool, bool]]:
     """Découpe la réponse en unités (puces, paragraphes).
 
-    Renvoie (texte, est_dans_section_ecarts).
+    Renvoie (texte, est_dans_section_ecarts, est_une_puce).
     """
-    units: list[tuple[str, bool]] = []
+    units: list[tuple[str, bool, bool]] = []
     in_gaps = False
     para: list[str] = []
 
     def flush():
         if para:
-            units.append((" ".join(para), in_gaps))
+            units.append((" ".join(para), in_gaps, False))
             para.clear()
 
     for raw in response.splitlines():
@@ -135,19 +204,22 @@ def _units(response: str) -> list[tuple[str, bool]]:
         if is_item:
             flush()
             line = re.sub(r"^(\\item|[-*•]|\d+[.)])\s+", "", line)
-            units.append((line, in_gaps))
+            units.append((line, in_gaps, True))
         else:
             para.append(line)
     flush()
     return units
 
 
-def check_response(response: str, chunks: list[Chunk]) -> list[Issue]:
+def check_response(
+    response: str, chunks: list[Chunk], profile_docs: list[str] | None = None
+) -> list[Issue]:
     corpus = " \n ".join(c.text for c in chunks)
+    known_concepts = _concepts("\n".join(profile_docs or [c.text for c in chunks]))
     project_chunks = [c for c in chunks if c.section not in SKILL_SECTIONS]
     issues: list[Issue] = []
 
-    for unit, in_gaps in _units(response):
+    for unit, in_gaps, is_item in _units(response):
         # Les noms de fichiers cités comme sources ne sont pas des affirmations.
         cleaned = re.sub(r"[\w/.-]+\.(tex|md|txt)", " ", unit)
         norm = normalize(cleaned)
@@ -168,6 +240,17 @@ def check_response(response: str, chunks: list[Chunk]) -> list[Issue]:
             missing_terms = sorted(t for t in terms if not _has_term(corpus, t))
             if missing_terms:
                 issue.problems.append("absent du profil : " + ", ".join(missing_terms))
+
+            # Puces : tout est une affirmation. Paragraphes : phrase par phrase.
+            sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+            invented: set[str] = set()
+            for sentence in sentences:
+                if is_item or _is_claim(sentence):
+                    invented |= _concepts(sentence) - known_concepts
+            if invented:
+                issue.problems.append(
+                    "présenté comme un acquis, absent du profil : " + ", ".join(sorted(invented))
+                )
 
             risky = [p for p in RISKY_PHRASES if p in norm and p not in corpus]
             if risky:
