@@ -37,6 +37,11 @@ class Projets(unittest.TestCase):
         self.assertIn("En commun : mpi", texte)
         self.assertIn("raccourcir s'il manque de la place : Assistant & support", texte)
 
+    def test_mot_precis_du_titre(self):
+        cv = [r"\projet {2026} {Simulateur d'incendie} {M2} {\begin{itemize} \item Advection \end{itemize}} {C++}", *CV]
+        premier = pj.classer(cv, "Ingénieur stagiaire en modélisation numérique d'incendie\nbrandons")[0]
+        self.assertEqual((premier.titre, premier.en_commun), ("Simulateur d'incendie", ["incendie"]))
+
     def test_cas_limites(self):
         self.assertIn("Aucun projet reconnu", pj.presenter(pj.classer(["texte"], "MPI")))
         self.assertIn("Aucun projet du CV", pj.presenter(pj.classer(CV, "Stage achat")))

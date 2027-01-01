@@ -26,6 +26,13 @@ THEMES = {
 }
 POINTS_TITRE, POINTS_TEXTE = 3, 1
 
+# Mots de titre qui ne disent rien du sujet.
+MOTS_BANALS = set(
+    "stage stagiaire ingénieur ingénieure projet étude développement modélisation numérique analyse recherche "
+    "système systèmes méthode méthodes outil outils application applications implémentation opération produit "
+    "données modèle modèles avancée avancés calcul logiciel software intern internship virtuel synthèse".split()
+)
+
 
 @dataclass
 class Projet:
@@ -94,15 +101,26 @@ def _termes(texte: str) -> set[str]:
     return connus | (_concepts(texte) - {"consommation énergétique"}) | themes
 
 
+def _mots_du_titre(titre: str) -> dict[str, str]:
+    """Mots précis d'un titre (« incendie »), sans ceux que THEMES ou les listes comptent déjà."""
+    mots = re.findall(r"[a-zà-ÿ]{5,}", normalize(titre))
+    return {
+        m[:7]: m for m in mots
+        if m not in MOTS_BANALS and not any(re.search(motif, m) for motif in THEMES.values())
+    }
+
+
 def classer(documents: list[str], offre: str) -> list[Projet]:
     """Projets du CV, du plus proche au moins proche de l'offre."""
     titre = offre.strip().split("\n", 1)[0]
+    mots_titre = _mots_du_titre(titre)
     dans_titre, dans_offre = _termes(titre), _termes(offre)
     projets = extraire(documents)
     for p in projets:
         communs = _termes(p.brut) & dans_offre
-        p.en_commun = sorted(communs, key=lambda t: (t not in dans_titre, t))
-        p.points = sum(POINTS_TITRE if t in dans_titre else POINTS_TEXTE for t in communs)
+        precis = [mot for cle, mot in _mots_du_titre(p.titre).items() if cle in mots_titre and mot not in communs]
+        p.en_commun = precis + sorted(communs, key=lambda t: (t not in dans_titre, t))
+        p.points = POINTS_TITRE * len(precis) + sum(POINTS_TITRE if t in dans_titre else POINTS_TEXTE for t in communs)
     return sorted(projets, key=lambda p: -p.points)  # à égalité, l'ordre du CV est gardé
 
 
